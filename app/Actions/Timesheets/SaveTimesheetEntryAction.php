@@ -2,6 +2,7 @@
 
 namespace App\Actions\Timesheets;
 
+use App\Enums\OfficeActivity;
 use App\Enums\Phase;
 use App\Enums\TimeCategory;
 use App\Models\Extra;
@@ -149,6 +150,14 @@ class SaveTimesheetEntryAction
             $row = TimesheetEntry::parseRowKey($rowKey);
         } catch (\ValueError) {
             throw ValidationException::withMessages(['timesheet' => __('Unknown kind of time.')]);
+        }
+
+        if ($row['category'] === TimeCategory::Office) {
+            if ($row['phase_code'] !== null && OfficeActivity::tryFrom($row['phase_code']) === null) {
+                throw ValidationException::withMessages(['timesheet' => __('Unknown kind of office time.')]);
+            }
+
+            return [...$row, 'job_number' => null, 'extra_id' => null];
         }
 
         if (! $row['category']->needsProject()) {

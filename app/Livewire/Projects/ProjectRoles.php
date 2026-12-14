@@ -21,7 +21,7 @@ use Livewire\Component;
  *
  * @property-read Collection<int, array{jobNumber: string, jobName: string, developer: ?string, lead: ?string, pm: ?string}> $rows
  */
-#[Title('Leads & PMs')]
+#[Title('Leads & PMs · Management')]
 class ProjectRoles extends Component
 {
     #[Url]

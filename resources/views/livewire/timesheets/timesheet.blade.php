@@ -4,7 +4,9 @@
     $days = $this->days;
     $rows = $this->rows;
     $totals = $this->totals;
+    $timeOff = $this->timeOffThisYear;
     $isOwn = $this->isOwn;
+    $canEdit = $this->canEdit;
     $weekStart = $this->weekStart;
     $hours = fn (mixed $value) => (float) $value == 0 ? '' : rtrim(rtrim(number_format((float) $value, 2), '0'), '.');
 @endphp
@@ -17,7 +19,7 @@
                 @if($isOwn)
                     {{ __('Log your hours by project and day: one row for each project, office time or kind of time off.') }}
                 @else
-                    {{ __(':name’s week, read-only.', ['name' => $this->person->name]) }}
+                    {{ $canEdit ? __(':name’s week. Changes you make here are saved to their timesheet.', ['name' => $this->person->name]) : __(':name’s week, read-only.', ['name' => $this->person->name]) }}
                 @endif
             </p>
         </div>
@@ -40,29 +42,15 @@
         </div>
     </div>
 
-    <div class="kpis grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
-        <x-kpi :label="__('Week of :date', ['date' => $weekStart->format('j M Y')])" :value="($hours($totals['total']) ?: '0').'<small> h</small>'" dark>
-            {{ trans_choice('logged on :count day|logged across :count days', $totals['daysLogged'], ['count' => $totals['daysLogged']]) }}
-        </x-kpi>
-        <x-kpi :label="__('Office')" :value="$hours($totals['office']) ?: '0'">
-            {{ __('admin, meetings and other non-project time') }}
-        </x-kpi>
-        <x-kpi :label="__('On projects')" :value="$hours($totals['project']) ?: '0'">
-            {{ $totals['total'] ? number_format($totals['project'] / $totals['total'] * 100).'% '.__('of the week') : __('no hours yet') }}
-        </x-kpi>
-        <x-kpi :label="__('Time off')" :value="$hours($totals['timeOff']) ?: '0'">
-            {{ __('vacation, sick, banked and unpaid') }}
-        </x-kpi>
-    </div>
 
-    @if($isOwn)
+    @if($canEdit)
         <x-modal wire:model="confirmingRemove" :title="__('Remove this row?')" max-width="460px">
             @php($removingRow = $rows->firstWhere('key', $removing))
             <div class="grid gap-4">
                 <p class="text-sm text-ink-2">
                     @if($removingRow)
-                        {{ __('This takes :row off your week and deletes its :hours h.', [
-                            'row' => $removingRow['jobName'] ?? $removingRow['category']->label(),
+                        {{ __('This takes :row off this week and deletes its :hours h.', [
+                            'row' => $removingRow['jobName'] ?? $removingRow['phase'] ?? $removingRow['category']->label(),
                             'hours' => $hours($removingRow['total']),
                         ]) }}
                     @endif
@@ -74,32 +62,6 @@
             </div>
         </x-modal>
 
-        <x-modal wire:model="editingCell" :title="__('Hours and note')" max-width="520px">
-            <form wire:submit="saveCell" class="grid gap-4" x-data>
-                <p class="text-sm text-ink-2">
-                    @if($cell['row'] !== '')
-                        @php($cellRow = TimesheetEntry::parseRowKey($cell['row']))
-                        <b class="font-medium">{{ $rows->firstWhere('key', $cell['row'])['jobName'] ?? $cellRow['category']->label() }}</b>
-                        @if($cellRow['phase_code']) · {{ $cellRow['phase_code'] }} @endif
-                        · {{ \Carbon\CarbonImmutable::parse($cell['date'])->format('l j M') }}
-                    @endif
-                </p>
-                <div>
-                    <label class="field-label" for="cell_hours">{{ __('Hours') }}</label>
-                    <input id="cell_hours" wire:model="cell.hours" inputmode="decimal" class="field-input w-32" placeholder="0">
-                </div>
-                <div>
-                    <label class="field-label" for="cell_note">{{ __('Note') }}</label>
-                    <textarea id="cell_note" wire:model="cell.note" rows="3" class="field-input" placeholder="{{ __('What you worked on') }}"></textarea>
-                    @error('cell.note') <p class="error-note mt-1">{{ $message }}</p> @enderror
-                </div>
-                @error('timesheet') <p class="error-note">{{ $message }}</p> @enderror
-                <div class="flex justify-end gap-2 border-t border-line pt-4">
-                    <button type="button" class="btn-secondary" x-on:click="$wire.editingCell = false">{{ __('Cancel') }}</button>
-                    <button type="submit" class="btn" wire:loading.attr="disabled" wire:target="saveCell">{{ __('Save') }}</button>
-                </div>
-            </form>
-        </x-modal>
     @endif
 
     <div class="card p-0">
@@ -107,20 +69,17 @@
             <div>
                 <h2 class="section-title">{{ $weekStart->format('j M') }} – {{ $weekStart->addDays(6)->format('j M Y') }}</h2>
                 <p class="section-note">
-                    @if($isOwn)
-                        {{ __('Type hours in quarter hours ("1.5" or "1:30") and press Enter or click away to save. Clear a cell to remove it. The note icon adds what you worked on.') }}
+                    @if($canEdit)
+                        {{ __('Add a project above the days, then type hours in quarter hours (1.5, 0.75) and press Enter or click away to save. Clear a cell to remove it. Click a day to add a description of what you worked on.') }}
                     @else
                         {{ __('Only :name can change these hours.', ['name' => $this->person->name]) }}
                     @endif
                 </p>
             </div>
-            @if($isOwn)
+            @if($canEdit)
                 <div class="flex flex-wrap items-center gap-2">
                     <button type="button" class="btn-secondary" wire:click="copyPreviousRows">
                         <i class="ph ph-copy"></i>{{ __('Copy last week’s rows') }}
-                    </button>
-                    <button type="button" class="btn" x-data x-on:click="$dispatch('add-row')">
-                        <i class="ph ph-plus"></i>{{ __('Add row') }}
                     </button>
                 </div>
             @endif
@@ -136,7 +95,7 @@
                         <col>
                     @endforeach
                     <col class="w-[3.75rem]">
-                    @if($isOwn)
+                    @if($canEdit)
                         <col class="w-8">
                     @endif
                 </colgroup>
@@ -150,91 +109,22 @@
                             </th>
                         @endforeach
                         <th class="is-num">{{ __('Total') }}</th>
-                        @if($isOwn)
+                        @if($canEdit)
                             <th><span class="sr-only">{{ __('Remove') }}</span></th>
                         @endif
                     </tr>
                 </thead>
                 <tbody>
-                    @forelse($rows as $row)
-                        <tr wire:key="ts-{{ md5($row['key'].$weekStart) }}">
-                            <td class="whitespace-normal">
-                                @if($row['jobNumber'])
-                                    <span class="block truncate font-medium text-ink" title="{{ $row['jobName'] }}">{{ $row['jobName'] }}</span>
-                                    <span class="block truncate text-xs text-muted">
-                                        @if($row['isExtra'])<span class="chip is-info mr-1 py-0! text-[0.65rem]">{{ __('Extra') }}</span>@endif{{ collect([$row['jobNumber'], $row['phase']])->filter()->join(' · ') }}
-                                    </span>
-                                @else
-                                    <span class="font-medium text-ink">{{ $row['category']->label() }}</span>
-                                    @if($row['category']->isTimeOff())
-                                        <span class="chip is-info">{{ __('time off') }}</span>
-                                    @endif
-                                @endif
-                            </td>
-                            @foreach($days as $day)
-                                @php($entry = $row['cells'][$day['date']] ?? null)
-                                <td @class(['timesheet-cell', 'bg-gold-soft/40' => $day['isToday'], 'bg-[#fafafa]' => $day['isWeekend'] && ! $day['isToday']])>
-                                    <span class="flex items-center">
-                                        <input
-                                            type="text"
-                                            inputmode="decimal"
-                                            class="cell-input w-full min-w-0 text-center"
-                                            placeholder="·"
-                                            aria-label="{{ __('Hours on :day', ['day' => $day['label'].' '.$day['day']]) }}"
-                                            value="{{ $hours($entry?->hours) }}"
-                                            @disabled(! $isOwn)
-                                            x-on:keydown.enter="$event.target.blur()"
-                                            wire:change="saveHours(@js($row['key']), '{{ $day['date'] }}', $event.target.value)"
-                                        >
-                                        @if($isOwn)
-                                            <button
-                                                type="button"
-                                                @class(['shrink-0 transition-colors', 'text-gold' => $entry?->note, 'text-[#c9cdd1] hover:text-navy' => ! $entry?->note])
-                                                title="{{ $entry?->note ?: __('Add a note') }}"
-                                                wire:click="editCell(@js($row['key']), '{{ $day['date'] }}')"
-                                            ><i @class(['ph text-sm', 'ph-fill ph-note' => $entry?->note, 'ph-note-pencil' => ! $entry?->note])></i></button>
-                                        @elseif($entry?->note)
-                                            <i class="ph-fill ph-note shrink-0 text-sm text-gold" title="{{ $entry->note }}"></i>
-                                        @endif
-                                    </span>
-                                </td>
-                            @endforeach
-                            <td class="is-num font-medium">{{ $hours($row['total']) ?: '—' }}</td>
-                            @if($isOwn)
-                                <td>
-                                    <button
-                                        type="button"
-                                        class="text-muted transition-colors hover:text-danger"
-                                        title="{{ __('Remove row') }}"
-                                        aria-label="{{ __('Remove :row', ['row' => $row['jobName'] ?? $row['category']->label()]) }}"
-                                        wire:click="askToRemoveRow(@js($row['key']))"
-                                    ><i class="ph ph-x"></i></button>
-                                </td>
-                            @endif
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="{{ $isOwn ? 10 : 9 }}" class="py-10 text-center text-muted">
-                                @if($isOwn)
-                                    {{ __('No time logged this week. Add a row below, or copy last week’s rows.') }}
-                                @else
-                                    {{ __('No time logged this week.') }}
-                                @endif
-                            </td>
-                        </tr>
-                    @endforelse
-
-                    @if($isOwn)
+                    @if($canEdit)
                         <tr class="timesheet-add" wire:key="ts-add-row">
                             <td colspan="10" class="whitespace-normal">
                                 <div
                                     class="relative"
                                     x-data="rowPicker(@js($picker))"
                                     x-on:click.outside="close()"
-                                    x-on:add-row.window="start()"
                                 >
-                                    <label class="flex items-center gap-2.5 text-muted">
-                                        <span class="grid size-5 shrink-0 place-items-center border border-dashed border-[#c9cdd1] text-xs transition-colors" :class="open && 'border-solid border-navy bg-navy text-white'">
+                                    <label class="flex cursor-text items-center gap-3 text-ink-2">
+                                        <span class="grid size-7 shrink-0 place-items-center rounded-[2px] bg-navy text-base text-white shadow-sm transition-colors hover:bg-[#003a5c]">
                                             <i class="ph ph-plus" x-show="! busy"></i>
                                             <i class="ph ph-circle-notch animate-spin" x-show="busy" x-cloak></i>
                                         </span>
@@ -256,7 +146,7 @@
                                             x-on:keydown.backspace="! query && project && back()"
                                             x-on:keydown.tab="close()"
                                             :placeholder="project ? @js(__('Which phase? Type to filter, or press Enter for none')) : @js(__('Add a project, office time or time off…'))"
-                                            class="min-w-0 flex-1 bg-transparent py-1 text-[0.8rem] text-ink placeholder:text-muted focus:outline-none"
+                                            class="min-w-0 flex-1 bg-transparent py-1.5 text-[0.85rem] font-medium text-ink placeholder:font-medium placeholder:text-ink-2 focus:outline-none"
                                             role="combobox"
                                             aria-label="{{ __('Add a row') }}"
                                             :aria-expanded="open"
@@ -318,6 +208,101 @@
                             </td>
                         </tr>
                     @endif
+                    @forelse($rows as $row)
+                        <tr wire:key="ts-{{ md5($row['key'].$weekStart) }}">
+                            <td class="whitespace-normal">
+                                @if($row['jobNumber'])
+                                    <span class="block truncate font-medium text-ink" title="{{ $row['jobName'] }}">{{ $row['jobName'] }}</span>
+                                    <span class="block truncate text-xs text-muted">
+                                        @if($row['isExtra'])<span class="chip is-info mr-1 py-0! text-[0.65rem]">{{ __('Extra') }}</span>@endif{{ collect([$row['jobNumber'], $row['phase']])->filter()->join(' · ') }}
+                                    </span>
+                                @else
+                                    <span class="block truncate font-medium text-ink">{{ $row['phase'] ?? $row['category']->label() }}</span>
+                                    @if($row['phase'])
+                                        <span class="block truncate text-xs text-muted">{{ $row['category']->label() }}</span>
+                                    @endif
+                                    @if($row['category']->isTimeOff())
+                                        <span class="chip is-info">{{ __('time off') }}</span>
+                                    @endif
+                                @endif
+                            </td>
+                            @foreach($days as $day)
+                                @php($entry = $row['cells'][$day['date']] ?? null)
+                                <td @class(['timesheet-cell', 'bg-gold-soft/40' => $day['isToday'], 'bg-[#fafafa]' => $day['isWeekend'] && ! $day['isToday']])>
+                                    <span class="relative block">
+                                        <input
+                                            type="number"
+                                            inputmode="decimal"
+                                            min="0"
+                                            max="24"
+                                            step="0.25"
+                                            @class(['hours-input', 'is-selected' => $canEdit && $cell['row'] === $row['key'] && $cell['date'] === $day['date']])
+                                            aria-label="{{ __('Hours on :day', ['day' => $day['label'].' '.$day['day']]) }}"
+                                            value="{{ $hours($entry?->hours) }}"
+                                            @disabled(! $canEdit)
+                                            x-on:keydown="['e', 'E', '+', '-'].includes($event.key) && $event.preventDefault()"
+                                            x-on:keydown.enter="$event.target.blur()"
+                                            x-on:wheel="$event.target.blur()"
+                                            @if($canEdit) x-on:focus="$wire.selectCell(@js($row['key']), '{{ $day['date'] }}')" @endif
+                                            wire:change="saveHours(@js($row['key']), '{{ $day['date'] }}', $event.target.value)"
+                                        >
+                                        @if($entry?->note)
+                                            <span class="note-dot" title="{{ $entry->note }}"></span>
+                                        @endif
+                                    </span>
+                                </td>
+                            @endforeach
+                            <td class="is-num font-medium">{{ $hours($row['total']) ?: '—' }}</td>
+                            @if($canEdit)
+                                <td>
+                                    <button
+                                        type="button"
+                                        class="text-muted transition-colors hover:text-danger"
+                                        title="{{ __('Remove row') }}"
+                                        aria-label="{{ __('Remove :row', ['row' => $row['jobName'] ?? $row['phase'] ?? $row['category']->label()]) }}"
+                                        wire:click="askToRemoveRow(@js($row['key']))"
+                                    ><i class="ph ph-x"></i></button>
+                                </td>
+                            @endif
+                        </tr>
+                        @if($canEdit && $cell['row'] === $row['key'])
+                            @php($selectedEntry = $row['cells'][$cell['date']] ?? null)
+                            <tr class="timesheet-description" wire:key="ts-description-{{ md5($row['key'].$cell['date']) }}">
+                                <td colspan="10" class="whitespace-normal">
+                                    <label class="flex items-start gap-3">
+                                        <span class="shrink-0 pt-2 text-xs font-medium tracking-[0.08em] text-ink-2 uppercase">
+                                            {{ __('Description') }}
+                                            <span class="block font-normal normal-case tracking-normal text-muted">{{ \Carbon\CarbonImmutable::parse($cell['date'])->format('D j M') }}</span>
+                                        </span>
+                                        <textarea
+                                            wire:model="cell.note"
+                                            x-on:change="$wire.saveNote()"
+                                            x-on:keydown.enter.prevent="$event.target.blur()"
+                                            rows="1"
+                                            class="field-input min-h-9 resize-y py-1.5 text-[0.82rem]"
+                                            placeholder="{{ __('What you worked on, e.g. permit drawings, client revisions') }}"
+                                            aria-label="{{ __('Description for :day', ['day' => \Carbon\CarbonImmutable::parse($cell['date'])->format('l j M')]) }}"
+                                        ></textarea>
+                                    </label>
+                                    @if(! $selectedEntry && filled($cell['note']))
+                                        <p class="mt-1 text-xs text-muted">{{ __('Saved with the hours once you enter them for this day.') }}</p>
+                                    @endif
+                                    @error('cell.note') <p class="error-note mt-1">{{ $message }}</p> @enderror
+                                </td>
+                            </tr>
+                        @endif
+                    @empty
+                        <tr>
+                            <td colspan="{{ $canEdit ? 10 : 9 }}" class="py-10 text-center text-muted">
+                                @if($canEdit)
+                                    {{ __('No time logged this week. Add a project above, or copy last week’s rows.') }}
+                                @else
+                                    {{ __('No time logged this week.') }}
+                                @endif
+                            </td>
+                        </tr>
+                    @endforelse
+
                 </tbody>
                 <tfoot>
                     <tr>
@@ -329,12 +314,38 @@
                             </td>
                         @endforeach
                         <td class="is-num">{{ $hours($totals['total']) ?: '0' }}</td>
-                        @if($isOwn)
+                        @if($canEdit)
                             <td></td>
                         @endif
                     </tr>
                 </tfoot>
             </table>
         </div>
+    </div>
+
+    <div class="card p-0">
+        <div class="toolbar px-6 pt-5 pb-3">
+            <div>
+                <h2 class="section-title">{{ __('Time off in :year', ['year' => $weekStart->addDays(6)->year]) }}</h2>
+                <p class="section-note">{{ $isOwn ? __('What you have taken so far this year, from your timesheets. A day is 7.5 hours.') : __('What :name has taken so far this year, from their timesheets. A day is 7.5 hours.', ['name' => $this->person->name]) }}</p>
+            </div>
+        </div>
+        <dl class="grid grid-cols-2 border-t border-line sm:grid-cols-4">
+            @foreach($timeOff as $kind)
+                <div @class(['px-6 py-4', 'border-l border-line' => ! $loop->first, 'max-sm:border-l-0 max-sm:border-t' => $loop->index === 2])>
+                    <dt class="text-xs font-medium tracking-[0.08em] text-ink-2 uppercase">{{ $kind['category']->label() }}</dt>
+                    <dd class="mt-1 flex items-baseline gap-2">
+                        <span class="font-heading text-2xl text-navy tabular-nums">{{ rtrim(rtrim(number_format($kind['days'], 1), '0'), '.') }}</span>
+                        <span class="text-sm text-ink-2">{{ trans_choice('day|days', $kind['days'] == 1 ? 1 : 2) }}</span>
+                        <span class="ml-auto text-xs text-muted tabular-nums">{{ $hours($kind['hours']) ?: '0' }} h</span>
+                    </dd>
+                    @if($kind['allowed'] !== null)
+                        <dd @class(['mt-1 text-xs tabular-nums', 'text-danger' => $kind['left'] < 0, 'text-muted' => $kind['left'] >= 0])>
+                            {{ __(':left of :allowed days left', ['left' => rtrim(rtrim(number_format($kind['left'], 1), '0'), '.'), 'allowed' => rtrim(rtrim(number_format($kind['allowed'], 1), '0'), '.')]) }}
+                        </dd>
+                    @endif
+                </div>
+            @endforeach
+        </dl>
     </div>
 </div>

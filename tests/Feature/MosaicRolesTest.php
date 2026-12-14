@@ -3,6 +3,8 @@
 use App\Livewire\Timesheets\Timesheet;
 use App\Models\MosaicProjectRole;
 use App\Models\Project;
+use App\Models\ProjectAssignment;
+use App\Models\TeamMember;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Livewire\Livewire;
@@ -53,7 +55,7 @@ it('refuses a folder that is not a Mosaic pull', function () {
     $this->artisan('mosaic:import-roles', ['path' => sys_get_temp_dir().'/nowhere-'.uniqid()])->assertFailed();
 });
 
-it('lists the projects Mosaic has you on first, then the rest by type, when adding a row', function () {
+it('lists the projects Management has you on first, then the rest by type, when adding a row', function () {
     CarbonImmutable::setTestNow('2026-10-28 10:00');
     Project::create(['job_number' => '#8016', 'job_name' => 'Seaton', 'division' => 'MF', 'active' => true]);
     Project::create(['job_number' => '#8044', 'job_name' => 'Cooper Townhouse', 'division' => 'CHC', 'active' => true]);
@@ -63,9 +65,10 @@ it('lists the projects Mosaic has you on first, then the rest by type, when addi
     Project::create(['job_number' => '#7002', 'job_name' => 'Old Mill', 'division' => 'MF', 'active' => false]);
 
     $user = User::factory()->staff()->create(['email' => 'pat@formwerks.ca']);
-    MosaicProjectRole::create(['email' => 'pat@formwerks.ca', 'job_number' => '#8016', 'role' => 'Technologist']);
-    MosaicProjectRole::create(['email' => 'pat@formwerks.ca', 'job_number' => '#7001']);
-    MosaicProjectRole::create(['email' => 'pat@formwerks.ca', 'job_number' => '#8044', 'end_date' => '2026-06-30']);
+    TeamMember::create(['name' => 'PatTester', 'email' => 'pat@formwerks.ca', 'tier' => 'staff']);
+    ProjectAssignment::create(['job_number' => '#8016', 'member_name' => 'PatTester', 'role' => 'member', 'set_by' => 'test', 'set_at' => now()]);
+    ProjectAssignment::create(['job_number' => '#7001', 'member_name' => 'PatTester', 'role' => 'member', 'set_by' => 'test', 'set_at' => now()]);
+    MosaicProjectRole::create(['email' => 'pat@formwerks.ca', 'job_number' => '#8044', 'role' => 'Technologist']);
 
     $groups = Livewire::actingAs($user)->test(Timesheet::class)->viewData('projectGroups');
 

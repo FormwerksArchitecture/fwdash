@@ -261,8 +261,27 @@
         @apply pl-6;
     }
 
-    .timesheet-grid .cell-input {
-        @apply px-0.5;
+    /* An hours box: a plain bordered field that takes numbers only (spinners hidden). */
+    .hours-input {
+        @apply block h-8 w-full min-w-0 rounded-[2px] border border-[#dfe2e5] bg-white px-1 text-center text-[0.8rem] text-ink transition-colors hover:border-[#c3c9cf] focus:border-navy focus:ring-3 focus:ring-[rgba(0,38,62,0.1)] focus:outline-none disabled:border-transparent disabled:bg-transparent disabled:text-ink-2;
+        font-variant-numeric: tabular-nums;
+        appearance: textfield;
+        -moz-appearance: textfield;
+    }
+
+    .hours-input::-webkit-outer-spin-button,
+    .hours-input::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+
+    .hours-input.is-selected {
+        @apply border-navy;
+    }
+
+    /* The day has a description. */
+    .note-dot {
+        @apply pointer-events-auto absolute top-1 right-1 size-1.5 rounded-full bg-gold;
     }
 
     .data-table tr.is-group td {
@@ -365,6 +384,18 @@
 
     .seg .is-active {
         @apply bg-dark text-white hover:text-white;
+    }
+
+    .management-tabs {
+        @apply flex flex-wrap gap-x-6 border-b border-line;
+    }
+
+    .management-tabs a {
+        @apply -mb-px inline-flex items-center gap-2 border-b-2 border-transparent pb-3 text-[0.82rem] text-muted hover:text-ink;
+    }
+
+    .management-tabs a.is-active {
+        @apply border-navy font-medium text-navy;
     }
 
     .btn {

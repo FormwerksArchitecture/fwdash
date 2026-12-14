@@ -19,4 +19,5 @@ enum Permission: string
     case ManageUsers = 'manage users';
     case ViewTimesheets = 'view timesheets';
     case ViewAllTimesheets = 'view all timesheets';
+    case ManageTimesheets = 'manage timesheets';
 }

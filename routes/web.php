@@ -10,14 +10,12 @@ use App\Http\Controllers\WorkbookImportsController;
 use App\Livewire\Hardware;
 use App\Livewire\Invoicing;
 use App\Livewire\Overview;
-use App\Livewire\Projects\ProjectRoles;
 use App\Livewire\Projects\ProjectsCreate;
 use App\Livewire\Projects\ProjectsIndex;
 use App\Livewire\Projects\ProjectsShow;
 use App\Livewire\Software;
 use App\Livewire\StaffCosts;
 use App\Livewire\Timesheets\Timesheet;
-use App\Livewire\Users;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function () {
@@ -42,7 +40,8 @@ Route::middleware('auth')->group(function () {
         ->middleware('can:'.Permission::ManageStaffCosts->value)
         ->name('staff-costs');
 
-    Route::get('projects/leads-and-pms', ProjectRoles::class)
+    // Leads & PMs moved under Management; keep old links working.
+    Route::get('projects/leads-and-pms', fn () => to_route('management.leads'))
         ->middleware('can:'.Permission::EditTeam->value)
         ->name('project-roles');
 
@@ -72,7 +71,10 @@ Route::middleware('auth')->group(function () {
     require __DIR__.'/team.php';
     require __DIR__.'/business-development.php';
 
-    Route::get('users', Users::class)
+    require __DIR__.'/management.php';
+
+    // Users is now Management → People; keep old links working.
+    Route::get('users', fn () => to_route('management.people'))
         ->middleware('can:'.Permission::ManageUsers->value)
         ->name('users');
 });

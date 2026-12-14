@@ -31,6 +31,8 @@ enum Role: string
                 Permission::EditBusinessDevelopment,
                 Permission::EditTeam,
                 Permission::ViewTimesheets,
+                Permission::ViewAllTimesheets,
+                Permission::ManageTimesheets,
             ],
             self::Staff => [Permission::ViewProjects, Permission::ViewPmDesk, Permission::ViewAlerts, Permission::ViewTimesheets],
         };

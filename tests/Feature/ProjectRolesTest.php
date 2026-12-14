@@ -66,7 +66,7 @@ it('lets managers set and clear a project’s lead and PM on Leads & PMs', funct
     ProjectRole::create(['job_number' => '#1026', 'member_name' => 'Nathan', 'role' => ProjectRole::ProjectManager, 'set_by' => 'test', 'set_at' => now()]);
 
     $this->actingAs(User::factory()->manager()->create());
-    $this->get(route('project-roles'))->assertOk()->assertSee('4855 Paton St');
+    $this->get(route('management.leads'))->assertOk()->assertSee('4855 Paton St');
 
     Livewire::test(ProjectRoles::class)
         ->call('setRole', '#1026', ProjectRole::Lead, 'Andrew')
@@ -96,7 +96,7 @@ it('refuses an unknown person or role on Leads & PMs', function () {
 
 it('keeps Leads & PMs to managers', function () {
     $this->actingAs(User::factory()->staff()->create())
-        ->get(route('project-roles'))
+        ->get(route('management.leads'))
         ->assertForbidden();
 
     Project::create(['job_number' => '#1026', 'job_name' => '4855 Paton St', 'active' => true]);

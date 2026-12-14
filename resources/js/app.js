@@ -506,12 +506,13 @@ Object.assign(charts, {
 });
 
 /*
- * Timesheets' add-row line. Search projects (yours first, then by type) or
- * pick office or time off; a project then asks for its phase. The chosen row
- * goes to Livewire's addRow through newRow.
+ * Timesheets' add-row line. Pick office time by what it was for (Mosaic's
+ * Office phases, listed first), search projects (yours first, then by type)
+ * or pick time off; a project then asks for its phase. The chosen row goes to
+ * Livewire's addRow through newRow.
  */
 document.addEventListener('alpine:init', () => {
-    window.Alpine.data('rowPicker', ({ groups, categories, phases, extras = {} }) => ({
+    window.Alpine.data('rowPicker', ({ groups, office = [], categories, phases, extras = {} }) => ({
         categories,
         open: false,
         query: '',
@@ -546,18 +547,26 @@ document.addEventListener('alpine:init', () => {
                 ].filter((section) => section.items.length);
             }
 
-            const sections = groups
-                .filter((group) => terms.length || !group.inactive)
-                .map((group) => ({
-                    label: group.label,
-                    items: group.items
-                        .filter((item) => matches(`${item.name} ${item.job} ${item.type}`))
-                        .map((item) => ({ ...item, key: `project:${item.job}` })),
-                }));
+            const sections = [
+                {
+                    label: 'Office',
+                    items: office
+                        .filter((activity) => matches(`office ${activity.label} ${activity.value}`))
+                        .map((activity) => ({ key: `office:${activity.value}`, name: activity.label, meta: 'Office', office: activity.value })),
+                },
+                ...groups
+                    .filter((group) => terms.length || !group.inactive)
+                    .map((group) => ({
+                        label: group.label,
+                        items: group.items
+                            .filter((item) => matches(`${item.name} ${item.job} ${item.type}`))
+                            .map((item) => ({ ...item, key: `project:${item.job}` })),
+                    })),
+            ];
 
             if (terms.length) {
                 sections.push({
-                    label: 'Office & time off',
+                    label: 'Time off',
                     items: categories
                         .filter((category) => matches(category.label))
                         .map((category) => ({ key: `category:${category.value}`, name: category.label, meta: '', category: category.value })),
@@ -571,18 +580,16 @@ document.addEventListener('alpine:init', () => {
             return this.sections.flatMap((section) => section.items);
         },
 
-        start() {
-            this.$refs.search.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            this.$refs.search.focus({ preventScroll: true });
-            this.open = true;
-        },
-
         move(step) {
             this.open = true;
             this.cursor = Math.min(Math.max(this.cursor + step, 0), this.options.length - 1);
         },
 
         choose(option) {
+            if (option.office) {
+                return this.add({ category: 'office', phase_code: option.office });
+            }
+
             if (option.category) {
                 return this.add({ category: option.category });
             }

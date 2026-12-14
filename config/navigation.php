@@ -11,7 +11,7 @@ return [
 
     'Timesheets' => [
         ['route' => 'timesheets', 'icon' => 'ph-clock', 'label' => 'Timesheets', 'permission' => 'view timesheets', 'editable' => true,
-            'help' => 'Log your own hours each week: one row per project and phase, office time or kind of time off. Admins can read anyone’s week.'],
+            'help' => 'Log your own hours each week: one row per project and phase, office time or kind of time off. Admins and managers can open anyone’s week from Management.'],
     ],
 
     'Firm health' => [
@@ -30,8 +30,6 @@ return [
             'help' => 'Your week from the Team Lineup: who you go to and the projects you are on, with each one’s PM and partner.'],
         ['route' => 'projects.index', 'icon' => 'ph-folders', 'label' => 'Projects', 'permission' => 'view projects', 'editable' => true,
             'help' => 'Every billing job with its status, hours, billed and $/hr, as a list or as cards with fee burn, phases and tasks. Pick a person to see their projects. Click one for the project page.'],
-        ['route' => 'project-roles', 'icon' => 'ph-user-switch', 'label' => 'Leads & PMs', 'permission' => 'edit team', 'editable' => true,
-            'help' => 'Managers set who leads each project and who manages it. The Projects pages show it.'],
         ['route' => 'alerts', 'icon' => 'ph-warning', 'label' => 'Project Alerts', 'permission' => 'view alerts', 'editable' => false,
             'help' => 'Projects whose hours are running ahead of what has been billed.'],
         ['route' => 'lineup', 'icon' => 'ph-users-three', 'label' => 'Team Lineup', 'permission' => 'view office', 'editable' => true,
@@ -56,11 +54,11 @@ return [
             'help' => 'What each person costs the firm an hour, which prices the Spent line on Month End. Managers and admins only.'],
     ],
 
-    'Admin' => [
+    'Management' => [
+        ['route' => 'management.index', 'icon' => 'ph-briefcase', 'label' => 'Management', 'permission' => 'edit team', 'editable' => true,
+            'help' => 'Admins and managers: the staff list and roles, who is on each project, leads and PMs, everyone’s timesheets and time off.'],
         ['route' => 'imports.create', 'icon' => 'ph-upload-simple', 'label' => 'Upload workbook', 'permission' => 'import data', 'editable' => true,
             'help' => 'Update the dashboard from the Dashboard Data spreadsheet.'],
-        ['route' => 'users', 'icon' => 'ph-users', 'label' => 'Users', 'permission' => 'manage users', 'editable' => true,
-            'help' => 'Everyone who has signed in, and their role.'],
     ],
 
     'Help' => [

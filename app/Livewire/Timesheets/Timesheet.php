@@ -3,11 +3,14 @@
 namespace App\Livewire\Timesheets;
 
 use App\Actions\Timesheets\SaveTimesheetEntryAction;
+use App\Enums\OfficeActivity;
 use App\Enums\Permission;
 use App\Enums\Phase;
 use App\Enums\TimeCategory;
 use App\Models\Extra;
 use App\Models\Project;
+use App\Models\ProjectWorkPlan;
+use App\Models\TimeOffAllowance;
 use App\Models\TimesheetEntry;
 use App\Models\User;
 use App\Support\ProjectTemplates;
@@ -23,16 +26,19 @@ use Livewire\Component;
 /*
  * A person's week, laid out as Mosaic did: a row per project (and phase) or
  * kind of non-project time, a column per day, with day and week totals.
- * Everyone edits only their own week; admins can open anyone's to read.
+ * Everyone edits their own week; admins and managers can open anyone's and
+ * fix it from Management.
  */
 /**
  * @property-read CarbonImmutable $weekStart
  * @property-read User $person
  * @property-read bool $isOwn
+ * @property-read bool $canEdit
  * @property-read Collection<int, array{date: string, label: string, day: string, isToday: bool, isWeekend: bool}> $days
  * @property-read Collection<int, TimesheetEntry> $entries
  * @property-read Collection<int, array<string, mixed>> $rows
- * @property-read array<string, mixed> $totals
+ * @property-read array{byDay: array<string, float>, total: float} $totals
+ * @property-read Collection<int, array{category: TimeCategory, hours: float, days: float, allowed: ?float, left: ?float}> $timeOffThisYear
  */
 #[Title('Timesheets')]
 class Timesheet extends Component
@@ -62,15 +68,13 @@ class Timesheet extends Component
     /** @var array{category: string, job_number: string, phase_code: string, extra_id: string|int} */
     public array $newRow = ['category' => 'project', 'job_number' => '', 'phase_code' => '', 'extra_id' => ''];
 
-    public bool $editingCell = false;
-
     public bool $confirmingRemove = false;
 
     /** The row the remove dialog is asking about. */
     public string $removing = '';
 
-    /** @var array{row: string, date: string, hours: string, note: string} */
-    public array $cell = ['row' => '', 'date' => '', 'hours' => '', 'note' => ''];
+    /** @var array{row: string, date: string, note: string} */
+    public array $cell = ['row' => '', 'date' => '', 'note' => ''];
 
     public function mount(): void
     {
@@ -101,6 +105,13 @@ class Timesheet extends Component
     public function isOwn(): bool
     {
         return $this->person->is(auth()->user());
+    }
+
+    /** Your own week, or anyone's for those who manage timesheets. */
+    #[Computed]
+    public function canEdit(): bool
+    {
+        return $this->isOwn || auth()->user()->can(Permission::ManageTimesheets->value);
     }
 
     /** @return Collection<int, array{date: string, label: string, day: string, isToday: bool, isWeekend: bool}> */
@@ -138,7 +149,7 @@ class Timesheet extends Component
         $keys = $this->entries
             ->toBase()
             ->map(fn (TimesheetEntry $entry) => $entry->rowKey())
-            ->merge($this->isOwn ? $this->extraRows : [])
+            ->merge($this->canEdit ? $this->extraRows : [])
             ->unique()
             ->values();
 
@@ -158,7 +169,11 @@ class Timesheet extends Component
                     'category' => $row['category'],
                     'jobNumber' => $row['job_number'],
                     'jobName' => $row['job_number'] ? ($projects[$row['job_number']] ?? __('Unknown project')) : null,
-                    'phase' => $row['extra_id'] ? ($extras[$row['extra_id']]?->label() ?? __('Unknown extra')) : $row['phase_code'],
+                    'phase' => match (true) {
+                        $row['extra_id'] !== null => $extras[$row['extra_id']]?->label() ?? __('Unknown extra'),
+                        $row['category'] === TimeCategory::Office => OfficeActivity::tryFrom((string) $row['phase_code'])?->label(),
+                        default => $row['phase_code'],
+                    },
                     'isExtra' => $row['extra_id'] !== null,
                     'cells' => $cells,
                     'total' => (float) $cells->sum('hours'),
@@ -167,12 +182,14 @@ class Timesheet extends Component
             ->sortBy(fn (array $row) => [
                 array_search($row['category'], TimeCategory::cases(), true),
                 mb_strtolower((string) $row['jobName']),
-                Phase::seqOf((string) $row['phase']),
+                $row['category'] === TimeCategory::Office
+                    ? array_search(OfficeActivity::tryFrom((string) TimesheetEntry::parseRowKey($row['key'])['phase_code']), OfficeActivity::cases(), true)
+                    : Phase::seqOf((string) $row['phase']),
             ])
             ->values();
     }
 
-    /** @return array<string, mixed> */
+    /** @return array{byDay: array<string, float>, total: float} */
     #[Computed]
     public function totals(): array
     {
@@ -183,11 +200,44 @@ class Timesheet extends Component
         return [
             'byDay' => $byDay->all(),
             'total' => (float) $byDay->sum(),
-            'daysLogged' => $byDay->filter()->count(),
-            'project' => (float) $this->entries->where('category', TimeCategory::Project)->sum('hours'),
-            'office' => (float) $this->entries->where('category', TimeCategory::Office)->sum('hours'),
-            'timeOff' => (float) $this->entries->filter(fn (TimesheetEntry $entry) => $entry->category->isTimeOff())->sum('hours'),
         ];
+    }
+
+    /**
+     * Time off taken in the calendar year of the week shown, per kind, in
+     * hours and in days of a full 7.5 h day.
+     *
+     * @return Collection<int, array{category: TimeCategory, hours: float, days: float, allowed: ?float, left: ?float}>
+     */
+    #[Computed]
+    public function timeOffThisYear(): Collection
+    {
+        $year = $this->weekStart->addDays(6)->year;
+
+        $hoursByCategory = TimesheetEntry::query()
+            ->where('user_id', $this->person->id)
+            ->whereBetween('work_date', ["{$year}-01-01", "{$year}-12-31"])
+            ->whereIn('category', collect(TimeCategory::cases())->filter->isTimeOff()->map->value)
+            ->get(['category', 'hours'])
+            ->groupBy(fn (TimesheetEntry $entry) => $entry->category->value)
+            ->map(fn (Collection $entries) => (float) $entries->sum('hours'));
+
+        $allowance = TimeOffAllowance::where(['user_id' => $this->person->id, 'year' => $year])->first();
+        $allowed = [
+            TimeCategory::Vacation->value => $allowance?->vacation_days,
+            TimeCategory::Sick->value => $allowance?->sick_days,
+        ];
+
+        return collect(TimeCategory::cases())
+            ->filter->isTimeOff()
+            ->map(fn (TimeCategory $category) => [
+                'category' => $category,
+                'hours' => $hours = $hoursByCategory[$category->value] ?? 0.0,
+                'days' => $days = $hours / ProjectWorkPlan::FullDay,
+                'allowed' => $isSet = ($allowed[$category->value] ?? null) !== null ? (float) $allowed[$category->value] : null,
+                'left' => $isSet === null ? null : round($isSet - $days, 2),
+            ])
+            ->values();
     }
 
     public function previousWeek(): void
@@ -204,6 +254,7 @@ class Timesheet extends Component
     {
         $this->week = $this->normalizedWeek($date);
         $this->extraRows = [];
+        $this->cell = ['row' => '', 'date' => '', 'note' => ''];
         $this->resetErrorBag();
         $this->refreshWeek();
     }
@@ -211,6 +262,7 @@ class Timesheet extends Component
     public function updatedPersonId(): void
     {
         $this->extraRows = [];
+        $this->cell = ['row' => '', 'date' => '', 'note' => ''];
         $this->resetErrorBag();
         $this->refreshWeek();
     }
@@ -226,50 +278,58 @@ class Timesheet extends Component
             return;
         }
 
+        $isSelectedCell = $this->cell['row'] === $rowKey && $this->cell['date'] === $date;
+        $note = $current ? $current->note : ($isSelectedCell ? $this->cell['note'] : null);
+
         $this->keepRow($rowKey);
-        $save->execute(auth()->user(), $rowKey, $date, $hours, $current?->note);
+        $save->execute($this->person, $rowKey, $date, $hours, $note);
 
         $this->refreshWeek();
     }
 
-    public function editCell(string $rowKey, string $date): void
+    /** The cell whose description shows under its row. */
+    public function selectCell(string $rowKey, string $date): void
     {
         $this->ensureOwnWeek($date);
-        $this->resetErrorBag();
+        $this->resetErrorBag('cell.note');
 
         $entry = $this->entryFor($rowKey, $date);
+        $isSameCell = $this->cell['row'] === $rowKey && $this->cell['date'] === $date;
 
         $this->cell = [
             'row' => $rowKey,
             'date' => $date,
-            'hours' => $entry ? rtrim(rtrim((string) $entry->hours, '0'), '.') : '',
-            'note' => (string) $entry?->note,
+            'note' => $entry || ! $isSameCell ? (string) $entry?->note : $this->cell['note'],
         ];
-        $this->editingCell = true;
     }
 
-    public function saveCell(SaveTimesheetEntryAction $save): void
+    /** A description typed before the day has hours waits in the cell and is saved with them. */
+    public function saveNote(SaveTimesheetEntryAction $save): void
     {
         $this->ensureOwnWeek($this->cell['date']);
         $this->resetErrorBag();
 
-        $this->validate(['cell.note' => ['nullable', 'string', 'max:2000']], attributes: ['cell.note' => __('note')]);
+        $this->validate(['cell.note' => ['nullable', 'string', 'max:2000']], attributes: ['cell.note' => __('description')]);
 
-        $this->keepRow($this->cell['row']);
-        $save->execute(auth()->user(), $this->cell['row'], $this->cell['date'], $this->cell['hours'], $this->cell['note']);
+        $entry = $this->entryFor($this->cell['row'], $this->cell['date']);
 
-        $this->editingCell = false;
+        if (! $entry || (string) $entry->note === trim($this->cell['note'])) {
+            return;
+        }
+
+        $save->execute($this->person, $this->cell['row'], $this->cell['date'], (string) $entry->hours, $this->cell['note']);
+
         $this->refreshWeek();
     }
 
     public function addRow(): void
     {
-        abort_unless($this->isOwn, 403);
+        abort_unless($this->canEdit, 403);
 
         $validated = $this->validate([
             'newRow.category' => ['required', Rule::enum(TimeCategory::class)],
             'newRow.job_number' => [Rule::requiredIf($this->newRow['category'] === TimeCategory::Project->value), 'nullable', 'string', Rule::exists('projects', 'job_number')],
-            'newRow.phase_code' => ['nullable', 'string', Rule::in([...Phase::codes(), Phase::Hours])],
+            'newRow.phase_code' => ['nullable', 'string', Rule::in($this->newRow['category'] === TimeCategory::Office->value ? OfficeActivity::values() : [...Phase::codes(), Phase::Hours])],
             'newRow.extra_id' => ['nullable', 'integer', Rule::exists('extras', 'id')->where('job_number', $this->newRow['job_number'])->where('status', 'active')],
         ], attributes: [
             'newRow.job_number' => __('project'),
@@ -285,7 +345,7 @@ class Timesheet extends Component
                 $extraId ? Phase::Hours : ($validated['phase_code'] ?: null),
                 $extraId,
             )
-            : TimesheetEntry::makeRowKey($category, null, null);
+            : TimesheetEntry::makeRowKey($category, null, $category === TimeCategory::Office ? ($validated['phase_code'] ?: null) : null);
 
         $this->keepRow($key);
 
@@ -296,7 +356,7 @@ class Timesheet extends Component
     /** A row with hours asks first, in the page rather than a browser confirm() some browsers block. */
     public function askToRemoveRow(string $rowKey, SaveTimesheetEntryAction $save): void
     {
-        abort_unless($this->isOwn, 403);
+        abort_unless($this->canEdit, 403);
 
         if ((float) ($this->rows->firstWhere('key', $rowKey)['total'] ?? 0) == 0) {
             $this->removeRow($rowKey, $save);
@@ -310,7 +370,7 @@ class Timesheet extends Component
 
     public function removeRow(string $rowKey, SaveTimesheetEntryAction $save): void
     {
-        abort_unless($this->isOwn, 403);
+        abort_unless($this->canEdit, 403);
 
         $this->confirmingRemove = false;
         $this->removing = '';
@@ -326,10 +386,10 @@ class Timesheet extends Component
     /** Mosaic's "copy rows from last week": the rows, not the hours. */
     public function copyPreviousRows(): void
     {
-        abort_unless($this->isOwn, 403);
+        abort_unless($this->canEdit, 403);
 
         TimesheetEntry::query()
-            ->where('user_id', auth()->id())
+            ->where('user_id', $this->person->id)
             ->forWeek($this->weekStart->subWeek())
             ->get()
             ->each(fn (TimesheetEntry $entry) => $this->keepRow($entry->rowKey()));
@@ -342,8 +402,8 @@ class Timesheet extends Component
         $user = auth()->user();
 
         return view('livewire.timesheets.timesheet', [
-            'projectGroups' => $projectGroups = $this->isOwn ? $this->projectGroups($user) : collect(),
-            'picker' => $this->isOwn ? $this->picker($projectGroups) : [],
+            'projectGroups' => $projectGroups = $this->canEdit ? $this->projectGroups($this->person) : collect(),
+            'picker' => $this->canEdit ? $this->picker($projectGroups) : [],
             'people' => $user->can(Permission::ViewAllTimesheets->value)
                 ? User::query()->orderBy('name')->get(['id', 'name'])
                 : collect(),
@@ -358,14 +418,15 @@ class Timesheet extends Component
      */
     protected function projectGroups(User $user): Collection
     {
-        $assigned = $user->mosaicJobNumbers();
-        $order = [__('Your projects'), ...array_map(fn (string $type) => __($type), array_values(array_unique(self::ProjectTypes))), __('Other'), __('Inactive')];
+        $assigned = $user->ownJobNumbers();
+        $mine = $this->assignedLabel();
+        $order = [$mine, ...array_map(fn (string $type) => __($type), array_values(array_unique(self::ProjectTypes))), __('Other'), __('Inactive')];
 
         return Project::query()
             ->orderBy('job_name')
             ->get(['job_number', 'job_name', 'division', 'active'])
             ->groupBy(fn (Project $project) => match (true) {
-                in_array($project->job_number, $assigned, true) => __('Your projects'),
+                in_array($project->job_number, $assigned, true) => $mine,
                 ! $project->active => __('Inactive'),
                 default => $this->projectType($project) ?? __('Other'),
             })
@@ -378,11 +439,11 @@ class Timesheet extends Component
      * group carry their type beside the job number.
      *
      * @param  Collection<string, Collection<int, Project>>  $projectGroups
-     * @return array{groups: array<int, array<string, mixed>>, categories: array<int, array<string, string>>, phases: array<int, array<string, string>>, extras: array<string, array<int, array{id: int, name: string}>>}
+     * @return array{groups: array<int, array<string, mixed>>, office: array<int, array{value: string, label: string}>, categories: array<int, array<string, string>>, phases: array<int, array<string, string>>, extras: array<string, array<int, array{id: int, name: string}>>}
      */
     protected function picker(Collection $projectGroups): array
     {
-        $typed = fn (string $label) => in_array($label, [__('Your projects'), __('Inactive')], true);
+        $typed = fn (string $label) => in_array($label, [$this->assignedLabel(), __('Inactive')], true);
 
         return [
             'groups' => $projectGroups->map(fn (Collection $projects, string $label) => [
@@ -395,8 +456,10 @@ class Timesheet extends Component
                     'meta' => collect([$typed($label) ? $this->projectType($project) : null, $project->job_number])->filter()->join(' · '),
                 ])->values()->all(),
             ])->values()->all(),
+            // Office is picked by what it was for, as on Mosaic's Office project; the rest are time off.
+            'office' => array_map(fn (OfficeActivity $activity) => ['value' => $activity->value, 'label' => $activity->label()], OfficeActivity::cases()),
             'categories' => collect(TimeCategory::cases())
-                ->reject(fn (TimeCategory $category) => $category->needsProject())
+                ->filter(fn (TimeCategory $category) => $category->isTimeOff())
                 ->map(fn (TimeCategory $category) => ['value' => $category->value, 'label' => $category->label()])
                 ->values()
                 ->all(),
@@ -413,6 +476,12 @@ class Timesheet extends Component
                 ->map(fn (Collection $extras) => $extras->map(fn (Extra $extra) => ['id' => $extra->id, 'name' => $extra->label()])->values()->all())
                 ->all(),
         ];
+    }
+
+    /** The picker's first group: the projects Management has this person on. */
+    protected function assignedLabel(): string
+    {
+        return $this->isOwn ? __('Your projects') : __(':name’s projects', ['name' => $this->person->name]);
     }
 
     protected function projectType(Project $project): ?string
@@ -436,10 +505,10 @@ class Timesheet extends Component
         }
     }
 
-    /** Writes are only ever to your own sheet, and only for a day on the week shown. */
+    /** Writes go to a sheet you may edit, and only for a day on the week shown. */
     protected function ensureOwnWeek(string $date): void
     {
-        abort_unless($this->isOwn, 403);
+        abort_unless($this->canEdit, 403);
         abort_unless($this->days->contains('date', $date), 422);
     }
 
@@ -456,6 +525,6 @@ class Timesheet extends Component
 
     protected function refreshWeek(): void
     {
-        unset($this->weekStart, $this->person, $this->isOwn, $this->days, $this->entries, $this->rows, $this->totals);
+        unset($this->weekStart, $this->person, $this->isOwn, $this->canEdit, $this->days, $this->entries, $this->rows, $this->totals, $this->timeOffThisYear);
     }
 }

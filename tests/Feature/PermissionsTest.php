@@ -9,7 +9,7 @@ it('limits staff to their week, their own projects and alerts', function () {
     $this->actingAs($staff)->get(route('alerts'))->assertOk();
     $this->actingAs($staff)->get(route('projects.index'))->assertOk();
 
-    foreach (['project-roles', 'overview', 'invoicing', 'software', 'hardware', 'staff-costs', 'lineup', 'imports.create', 'users'] as $route) {
+    foreach (['management.people', 'management.teams', 'management.leads', 'management.timesheets', 'management.time-off', 'project-roles', 'overview', 'invoicing', 'software', 'hardware', 'staff-costs', 'lineup', 'imports.create', 'users'] as $route) {
         $this->actingAs($staff)->get(route($route))->assertForbidden();
     }
 });
@@ -19,7 +19,7 @@ it('lets managers see the financial and office pages but not admin ones', functi
 
     $this->actingAs($manager)->get(route('home'))->assertRedirect(route('overview'));
 
-    foreach (['overview', 'invoicing', 'projects.index', 'software', 'hardware', 'staff-costs', 'lineup'] as $route) {
+    foreach (['overview', 'invoicing', 'projects.index', 'software', 'hardware', 'staff-costs', 'lineup', 'management.people', 'management.teams', 'management.leads', 'management.timesheets', 'management.time-off'] as $route) {
         $this->actingAs($manager)->get(route($route))->assertOk();
     }
 
@@ -30,7 +30,7 @@ it('lets managers see the financial and office pages but not admin ones', functi
 it('lets admins do everything', function () {
     $admin = User::factory()->admin()->create();
 
-    foreach (['overview', 'invoicing', 'projects.index', 'software', 'hardware', 'imports.create', 'users'] as $route) {
+    foreach (['overview', 'invoicing', 'projects.index', 'software', 'hardware', 'imports.create', 'management.people', 'management.teams', 'management.leads', 'management.timesheets', 'management.time-off'] as $route) {
         $this->actingAs($admin)->get(route($route))->assertOk();
     }
 });
@@ -51,7 +51,7 @@ it('lets an admin preview the dashboard as staff and switch back', function () {
     $this->get(route('users'))->assertForbidden();
 
     $this->post(route('viewAs'), ['role' => 'admin'])->assertSessionMissing('view_as');
-    $this->get(route('users'))->assertOk();
+    $this->get(route('users'))->assertRedirect(route('management.people'));
 });
 
 it('keeps the view-as toggle to admins', function () {

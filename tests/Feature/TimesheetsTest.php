@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Timesheets\SaveTimesheetEntryAction;
+use App\Enums\OfficeActivity;
 use App\Enums\TimeCategory;
 use App\Livewire\Timesheets\Timesheet;
 use App\Models\Project;
@@ -54,15 +55,15 @@ it('saves, changes and clears hours in a cell', function () {
     expect(TimesheetEntry::count())->toBe(0);
 });
 
-it('keeps a note with the hours', function () {
+it('keeps a description with the hours', function () {
     $user = User::factory()->staff()->create();
     $row = TimesheetEntry::makeRowKey(TimeCategory::Office, null, null);
 
     Livewire::actingAs($user)->test(Timesheet::class)
-        ->call('editCell', $row, '2026-10-28')
-        ->set('cell.hours', '2')
+        ->call('saveHours', $row, '2026-10-28', '2')
+        ->call('selectCell', $row, '2026-10-28')
         ->set('cell.note', 'Staff meeting')
-        ->call('saveCell')
+        ->call('saveNote')
         ->assertHasNoErrors()
         ->call('saveHours', $row, '2026-10-28', '2.5');
 
@@ -70,6 +71,27 @@ it('keeps a note with the hours', function () {
         ->hours->toBe('2.50')
         ->note->toBe('Staff meeting')
         ->category->toBe(TimeCategory::Office);
+});
+
+it('saves a description typed before the hours along with them', function () {
+    $user = User::factory()->staff()->create();
+    $row = TimesheetEntry::makeRowKey(TimeCategory::Office, null, null);
+
+    $component = Livewire::actingAs($user)->test(Timesheet::class)
+        ->call('selectCell', $row, '2026-10-28')
+        ->set('cell.note', 'Staff meeting')
+        ->call('saveNote')
+        ->assertHasNoErrors();
+
+    expect(TimesheetEntry::count())->toBe(0);
+
+    $component->call('selectCell', $row, '2026-10-28')
+        ->assertSet('cell.note', 'Staff meeting')
+        ->call('saveHours', $row, '2026-10-28', '1.5');
+
+    expect(TimesheetEntry::sole())
+        ->hours->toBe('1.50')
+        ->note->toBe('Staff meeting');
 });
 
 it('refuses hours that are not quarter hours, or a day over 24 hours', function () {
@@ -113,9 +135,7 @@ it('shows a week with its rows and totals', function () {
 
     expect($component->get('rows')->pluck('key')->all())->toBe(['project|#8016|CA', 'office||'])
         ->and($component->get('totals')['total'])->toBe(7.5)
-        ->and($component->get('totals')['daysLogged'])->toBe(1)
-        ->and($component->get('totals')['office'])->toBe(1.5)
-        ->and($component->get('totals')['project'])->toBe(6.0);
+        ->and($component->get('totals')['byDay'])->toBe(['2026-10-26' => 7.5]);
 
     $component->assertSee('Seaton')->assertSee('#8016 · CA');
 });
@@ -144,7 +164,7 @@ it('removes a row and its hours for the week', function () {
     Livewire::actingAs($user)->test(Timesheet::class)
         ->call('askToRemoveRow', 'project|#8016|')
         ->assertSet('confirmingRemove', true)
-        ->assertSee('This takes Seaton off your week')
+        ->assertSee('This takes Seaton off this week')
         ->call('removeRow', 'project|#8016|')
         ->assertSet('confirmingRemove', false);
 
@@ -162,33 +182,83 @@ it('removes a row with no hours without asking', function () {
         ->assertSet('extraRows', []);
 });
 
-it('lets admins read anyone\'s week but not change it', function () {
-    $admin = User::factory()->admin()->create();
+it('lets admins and managers fix anyone\'s week', function (string $role) {
+    $manager = User::factory()->{$role}()->create();
     $staff = User::factory()->staff()->create(['name' => 'Zaldy Cortes']);
     TimesheetEntry::factory()->for($staff)->forProject('#8016')->create(['work_date' => '2026-10-27', 'hours' => 4]);
 
-    Livewire::actingAs($admin)->test(Timesheet::class, ['personId' => $staff->id])
-        ->assertSee('Zaldy Cortes’s week, read-only.')
+    Livewire::actingAs($manager)->test(Timesheet::class, ['personId' => $staff->id, 'week' => '2026-10-26'])
+        ->assertSee('Zaldy Cortes’s week. Changes you make here are saved to their timesheet.')
         ->assertSee('Seaton')
         ->call('saveHours', 'project|#8016|', '2026-10-27', '8')
-        ->assertForbidden();
+        ->assertHasNoErrors();
 
-    expect(TimesheetEntry::sole()->hours)->toBe('4.00');
-});
+    expect(TimesheetEntry::sole())
+        ->user_id->toBe($staff->id)
+        ->hours->toBe('8.00');
+})->with(['admin', 'manager']);
 
-it('keeps managers and staff to their own week', function (string $role) {
-    $user = User::factory()->{$role}()->create();
+it('keeps staff to their own week', function () {
+    $user = User::factory()->staff()->create();
     $other = User::factory()->staff()->create();
 
     $this->actingAs($user)->get(route('timesheets', ['person' => $other->id]))->assertForbidden();
-})->with(['manager', 'staff']);
+});
 
-it('hides other people\'s weeks while an admin previews as a manager', function () {
+it('hides other people\'s weeks while an admin previews as staff', function () {
     $admin = User::factory()->admin()->create();
     $other = User::factory()->staff()->create();
 
-    $this->actingAs($admin)->withSession(['view_as' => 'manager']);
+    $this->actingAs($admin)->withSession(['view_as' => 'staff']);
 
     $this->get(route('timesheets'))->assertOk()->assertDontSee('Whose timesheet');
     $this->get(route('timesheets', ['person' => $other->id]))->assertForbidden();
+});
+
+it('adds up this year’s time off by kind, in hours and days', function () {
+    $user = User::factory()->staff()->create();
+    TimesheetEntry::factory()->for($user)->create(['work_date' => '2026-03-02', 'hours' => 7.5, 'category' => TimeCategory::Vacation]);
+    TimesheetEntry::factory()->for($user)->create(['work_date' => '2026-03-03', 'hours' => 7.5, 'category' => TimeCategory::Vacation]);
+    TimesheetEntry::factory()->for($user)->create(['work_date' => '2026-06-10', 'hours' => 3.75, 'category' => TimeCategory::Sick]);
+    TimesheetEntry::factory()->for($user)->create(['work_date' => '2025-12-29', 'hours' => 7.5, 'category' => TimeCategory::Vacation]);
+    TimesheetEntry::factory()->for($user)->create(['work_date' => '2026-10-26', 'hours' => 4, 'category' => TimeCategory::Office]);
+    TimesheetEntry::factory()->for(User::factory()->staff())->create(['work_date' => '2026-04-01', 'hours' => 7.5, 'category' => TimeCategory::Sick]);
+
+    $timeOff = Livewire::actingAs($user)->test(Timesheet::class)
+        ->assertSee('Time off in 2026')
+        ->instance()->timeOffThisYear->keyBy(fn (array $kind) => $kind['category']->value);
+
+    expect($timeOff->keys()->all())->toBe(['vacation', 'sick', 'banked time', 'unpaid time off'])
+        ->and($timeOff['vacation'])->toMatchArray(['hours' => 15.0, 'days' => 2.0])
+        ->and($timeOff['sick'])->toMatchArray(['hours' => 3.75, 'days' => 0.5])
+        ->and($timeOff['banked time']['hours'])->toBe(0.0);
+});
+
+it('logs office time against what it was for, as Mosaic’s Office phases', function () {
+    $user = User::factory()->staff()->create();
+
+    Livewire::actingAs($user)->test(Timesheet::class)
+        ->set('newRow', ['category' => 'office', 'job_number' => '', 'phase_code' => OfficeActivity::Meetings->value])
+        ->call('addRow')
+        ->assertHasNoErrors()
+        ->assertSet('extraRows', ['office||Meetings'])
+        ->call('saveHours', 'office||Meetings', '2026-10-28', '1')
+        ->assertSee('Meetings');
+
+    expect(TimesheetEntry::sole())
+        ->category->toBe(TimeCategory::Office)
+        ->phase_code->toBe('Meetings')
+        ->job_number->toBeNull();
+});
+
+it('refuses office time for something that is not an office option', function () {
+    $user = User::factory()->staff()->create();
+
+    Livewire::actingAs($user)->test(Timesheet::class)
+        ->set('newRow', ['category' => 'office', 'job_number' => '', 'phase_code' => 'DPP'])
+        ->call('addRow')
+        ->assertHasErrors('newRow.phase_code');
+
+    expect(fn () => app(SaveTimesheetEntryAction::class)->execute($user, 'office||Lunch', '2026-10-28', '1'))
+        ->toThrow(ValidationException::class);
 });

@@ -6,10 +6,7 @@
 @endphp
 
 <div class="space-y-8">
-    <div>
-        <h1 class="page-title">{{ __('Leads & PMs') }}</h1>
-        <p class="page-subtitle">{{ __('Who leads each project, and who manages it under them. Changes show on the Projects pages straight away.') }}</p>
-    </div>
+    @include('livewire.management.tabs', ['active' => 'management.leads', 'subtitle' => __('Who leads each project, and who manages it under them. Changes show on the Projects pages straight away.')])
 
     <div class="card p-0">
         <div class="toolbar px-6 pt-5 pb-4">
