@@ -73,8 +73,8 @@ class Timesheet extends Component
     /** The row the remove dialog is asking about. */
     public string $removing = '';
 
-    /** @var array{row: string, date: string, note: string} */
-    public array $cell = ['row' => '', 'date' => '', 'note' => ''];
+    /** @var array<string, string> Descriptions typed for rows that have no hours yet, saved with their first hours. */
+    public array $rowNotes = [];
 
     public function mount(): void
     {
@@ -175,6 +175,15 @@ class Timesheet extends Component
                         default => $row['phase_code'],
                     },
                     'isExtra' => $row['extra_id'] !== null,
+                    'workValue' => match (true) {
+                        $row['extra_id'] !== null => 'extra:'.$row['extra_id'],
+                        $row['category']->isTimeOff() => $row['category']->value,
+                        default => (string) $row['phase_code'],
+                    },
+                    'workOptions' => $this->canEdit ? $this->workOptions($row['category'], $row['job_number']) : collect(),
+                    'notes' => $notes = $cells->pluck('note')->filter()->unique()->values(),
+                    'description' => $notes->first() ?? ($this->rowNotes[$key] ?? ''),
+                    'notesDiffer' => $notes->count() > 1,
                     'cells' => $cells,
                     'total' => (float) $cells->sum('hours'),
                 ];
@@ -254,7 +263,7 @@ class Timesheet extends Component
     {
         $this->week = $this->normalizedWeek($date);
         $this->extraRows = [];
-        $this->cell = ['row' => '', 'date' => '', 'note' => ''];
+        $this->rowNotes = [];
         $this->resetErrorBag();
         $this->refreshWeek();
     }
@@ -262,7 +271,7 @@ class Timesheet extends Component
     public function updatedPersonId(): void
     {
         $this->extraRows = [];
-        $this->cell = ['row' => '', 'date' => '', 'note' => ''];
+        $this->rowNotes = [];
         $this->resetErrorBag();
         $this->refreshWeek();
     }
@@ -278,8 +287,7 @@ class Timesheet extends Component
             return;
         }
 
-        $isSelectedCell = $this->cell['row'] === $rowKey && $this->cell['date'] === $date;
-        $note = $current ? $current->note : ($isSelectedCell ? $this->cell['note'] : null);
+        $note = $current ? $current->note : $this->rowNote($rowKey);
 
         $this->keepRow($rowKey);
         $save->execute($this->person, $rowKey, $date, $hours, $note);
@@ -287,37 +295,77 @@ class Timesheet extends Component
         $this->refreshWeek();
     }
 
-    /** The cell whose description shows under its row. */
-    public function selectCell(string $rowKey, string $date): void
+    /** One description per row, as Mosaic has it: it goes on each day's hours in that row this week. */
+    public function saveRowNote(string $rowKey, ?string $note, SaveTimesheetEntryAction $save): void
     {
-        $this->ensureOwnWeek($date);
-        $this->resetErrorBag('cell.note');
-
-        $entry = $this->entryFor($rowKey, $date);
-        $isSameCell = $this->cell['row'] === $rowKey && $this->cell['date'] === $date;
-
-        $this->cell = [
-            'row' => $rowKey,
-            'date' => $date,
-            'note' => $entry || ! $isSameCell ? (string) $entry?->note : $this->cell['note'],
-        ];
-    }
-
-    /** A description typed before the day has hours waits in the cell and is saved with them. */
-    public function saveNote(SaveTimesheetEntryAction $save): void
-    {
-        $this->ensureOwnWeek($this->cell['date']);
+        abort_unless($this->canEdit, 403);
         $this->resetErrorBag();
 
-        $this->validate(['cell.note' => ['nullable', 'string', 'max:2000']], attributes: ['cell.note' => __('description')]);
+        $note = trim((string) $note);
 
-        $entry = $this->entryFor($this->cell['row'], $this->cell['date']);
+        if (mb_strlen($note) > 2000) {
+            $this->addError('timesheet', __('Keep a description under 2,000 characters.'));
 
-        if (! $entry || (string) $entry->note === trim($this->cell['note'])) {
             return;
         }
 
-        $save->execute($this->person, $this->cell['row'], $this->cell['date'], (string) $entry->hours, $this->cell['note']);
+        $entries = $this->entries->filter(fn (TimesheetEntry $entry) => $entry->rowKey() === $rowKey);
+
+        if ($entries->isEmpty()) {
+            $this->rowNotes[$rowKey] = $note;
+
+            return;
+        }
+
+        $entries->each(fn (TimesheetEntry $entry) => $save->setNote($entry, $note));
+        unset($this->rowNotes[$rowKey]);
+
+        $this->refreshWeek();
+    }
+
+    /**
+     * The Work category column: a project's phase or extra, what office time
+     * was for, or the kind of time off. Moves the row's hours this week.
+     */
+    public function changeWorkCategory(string $rowKey, string $value, SaveTimesheetEntryAction $save): void
+    {
+        abort_unless($this->canEdit, 403);
+        $this->resetErrorBag();
+
+        $row = TimesheetEntry::parseRowKey($rowKey);
+        $newKey = match (true) {
+            $row['category'] === TimeCategory::Project && str_starts_with($value, 'extra:') => TimesheetEntry::makeRowKey(TimeCategory::Project, $row['job_number'], Phase::Hours, (int) substr($value, 6)),
+            $row['category'] === TimeCategory::Project => TimesheetEntry::makeRowKey(TimeCategory::Project, $row['job_number'], $value ?: null),
+            $row['category'] === TimeCategory::Office => TimesheetEntry::makeRowKey(TimeCategory::Office, null, $value ?: null),
+            default => TimesheetEntry::makeRowKey(TimeCategory::tryFrom($value) ?? $row['category'], null, null),
+        };
+
+        if ($newKey === $rowKey) {
+            return;
+        }
+
+        if (TimeCategory::tryFrom(explode('|', $newKey)[0])?->isTimeOff() !== $row['category']->isTimeOff()) {
+            abort(422);
+        }
+
+        if ($this->rows->contains('key', $newKey)) {
+            $this->addError('timesheet', __('That row is already on this week. Put the hours there instead.'));
+
+            return;
+        }
+
+        $save->moveRow(
+            $this->person,
+            $this->entries->filter(fn (TimesheetEntry $entry) => $entry->rowKey() === $rowKey),
+            $newKey,
+        );
+
+        $this->extraRows = array_values(array_map(fn (string $key) => $key === $rowKey ? $newKey : $key, $this->extraRows));
+
+        if (array_key_exists($rowKey, $this->rowNotes)) {
+            $this->rowNotes[$newKey] = $this->rowNotes[$rowKey];
+            unset($this->rowNotes[$rowKey]);
+        }
 
         $this->refreshWeek();
     }
@@ -496,6 +544,39 @@ class Timesheet extends Component
         return $this->entries->first(
             fn (TimesheetEntry $entry) => $entry->rowKey() === $rowKey && $entry->work_date->toDateString() === $date,
         );
+    }
+
+    /**
+     * What a row's Work category can be: a project's phases and active
+     * extras, what office time was for, or the kinds of time off.
+     *
+     * @return Collection<int, array{value: string, label: string}>
+     */
+    protected function workOptions(TimeCategory $category, ?string $jobNumber): Collection
+    {
+        return match (true) {
+            $category->isTimeOff() => collect(TimeCategory::cases())
+                ->filter(fn (TimeCategory $kind) => $kind->isTimeOff())
+                ->map(fn (TimeCategory $kind) => ['value' => $kind->value, 'label' => $kind->label()])
+                ->values(),
+            $category === TimeCategory::Office => collect([
+                ['value' => '', 'label' => __('General')],
+                ...array_map(fn (OfficeActivity $activity) => ['value' => $activity->value, 'label' => $activity->label()], OfficeActivity::cases()),
+            ]),
+            default => collect([
+                ['value' => '', 'label' => __('No phase')],
+                ...array_map(fn (string $code) => ['value' => $code, 'label' => ProjectTemplates::Names[$code] ?? $code], [...Phase::codes(), Phase::Hours]),
+                ...Extra::where(['job_number' => $jobNumber, 'status' => 'active'])->orderBy('code')->get()
+                    ->map(fn (Extra $extra) => ['value' => 'extra:'.$extra->id, 'label' => __('Extra: :name', ['name' => $extra->label()])]),
+            ]),
+        };
+    }
+
+    /** The description a row's new hours take: the one already on its days this week, or one typed before any hours. */
+    protected function rowNote(string $rowKey): ?string
+    {
+        return $this->entries->first(fn (TimesheetEntry $entry) => $entry->rowKey() === $rowKey && filled($entry->note))?->note
+            ?? ($this->rowNotes[$rowKey] ?? null);
     }
 
     protected function keepRow(string $rowKey): void

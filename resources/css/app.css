@@ -256,6 +256,10 @@
         @apply px-1.5;
     }
 
+    .timesheet-grid thead th {
+        @apply truncate tracking-[0.04em];
+    }
+
     .timesheet-grid th:first-child,
     .timesheet-grid td:first-child {
         @apply pl-6;
@@ -275,13 +279,14 @@
         margin: 0;
     }
 
-    .hours-input.is-selected {
-        @apply border-navy;
+    /* The row's Work category and Description: quiet fields that firm up on hover and focus. */
+    .work-select,
+    .description-input {
+        @apply h-8 w-full min-w-0 truncate rounded-[2px] border border-[#e6e8ea] bg-white px-2 text-[0.8rem] text-ink transition-colors hover:border-[#c3c9cf] focus:border-navy focus:outline-none;
     }
 
-    /* The day has a description. */
-    .note-dot {
-        @apply pointer-events-auto absolute top-1 right-1 size-1.5 rounded-full bg-gold;
+    .description-input::placeholder {
+        @apply text-muted;
     }
 
     .data-table tr.is-group td {

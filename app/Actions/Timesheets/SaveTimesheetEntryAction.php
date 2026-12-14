@@ -90,6 +90,48 @@ class SaveTimesheetEntryAction
         });
     }
 
+    /** The description on one day's hours; blank clears it. */
+    public function setNote(TimesheetEntry $entry, ?string $note): void
+    {
+        $note = trim((string) $note) ?: null;
+
+        if ($entry->note === $note) {
+            return;
+        }
+
+        DB::transaction(function () use ($entry, $note) {
+            $before = $entry->snapshot();
+            $entry->update(['note' => $note]);
+
+            $this->audit->log('update', 'timesheet_entries', $entry->id, before: $before, after: $entry->snapshot());
+        });
+    }
+
+    /**
+     * Moves a row's hours to another row: another phase or extra of the same
+     * project, another kind of office time, or another kind of time off.
+     *
+     * @param  iterable<int, TimesheetEntry>  $entries
+     */
+    public function moveRow(User $user, iterable $entries, string $toRowKey): void
+    {
+        $row = $this->validatedRow($toRowKey);
+
+        DB::transaction(function () use ($user, $entries, $row) {
+            foreach ($entries as $entry) {
+                $before = $entry->snapshot();
+                $previous = clone $entry;
+
+                $entry->update($row);
+
+                $this->audit->log('update', 'timesheet_entries', $entry->id, before: $before, after: $entry->snapshot());
+
+                $this->syncExtra($previous, $user);
+                $this->syncExtra($entry->fresh(), $user);
+            }
+        });
+    }
+
     public function delete(TimesheetEntry $entry, ?User $user = null): void
     {
         DB::transaction(function () use ($entry, $user) {

@@ -55,22 +55,23 @@ it('saves, changes and clears hours in a cell', function () {
     expect(TimesheetEntry::count())->toBe(0);
 });
 
-it('keeps a description with the hours', function () {
+it('puts one description on every day of a row and on the row’s new hours', function () {
     $user = User::factory()->staff()->create();
     $row = TimesheetEntry::makeRowKey(TimeCategory::Office, null, null);
 
     Livewire::actingAs($user)->test(Timesheet::class)
-        ->call('saveHours', $row, '2026-10-28', '2')
-        ->call('selectCell', $row, '2026-10-28')
-        ->set('cell.note', 'Staff meeting')
-        ->call('saveNote')
+        ->call('saveHours', $row, '2026-10-27', '2')
+        ->call('saveHours', $row, '2026-10-28', '1')
+        ->call('saveRowNote', $row, 'Staff meeting')
         ->assertHasNoErrors()
-        ->call('saveHours', $row, '2026-10-28', '2.5');
+        ->call('saveHours', $row, '2026-10-28', '2.5')
+        ->call('saveHours', $row, '2026-10-29', '1');
 
-    expect(TimesheetEntry::sole())
-        ->hours->toBe('2.50')
-        ->note->toBe('Staff meeting')
-        ->category->toBe(TimeCategory::Office);
+    expect(TimesheetEntry::orderBy('work_date')->get(['hours', 'note'])->toArray())->toBe([
+        ['hours' => '2.00', 'note' => 'Staff meeting'],
+        ['hours' => '2.50', 'note' => 'Staff meeting'],
+        ['hours' => '1.00', 'note' => 'Staff meeting'],
+    ]);
 });
 
 it('saves a description typed before the hours along with them', function () {
@@ -78,20 +79,48 @@ it('saves a description typed before the hours along with them', function () {
     $row = TimesheetEntry::makeRowKey(TimeCategory::Office, null, null);
 
     $component = Livewire::actingAs($user)->test(Timesheet::class)
-        ->call('selectCell', $row, '2026-10-28')
-        ->set('cell.note', 'Staff meeting')
-        ->call('saveNote')
+        ->set('extraRows', [$row])
+        ->call('saveRowNote', $row, 'Staff meeting')
         ->assertHasNoErrors();
 
     expect(TimesheetEntry::count())->toBe(0);
 
-    $component->call('selectCell', $row, '2026-10-28')
-        ->assertSet('cell.note', 'Staff meeting')
-        ->call('saveHours', $row, '2026-10-28', '1.5');
+    $component->call('saveHours', $row, '2026-10-28', '1.5');
 
     expect(TimesheetEntry::sole())
         ->hours->toBe('1.50')
         ->note->toBe('Staff meeting');
+});
+
+it('moves a row’s hours when its work category changes', function () {
+    $user = User::factory()->staff()->create();
+    TimesheetEntry::factory()->for($user)->forProject('#8016', 'SD')->count(2)->sequence(['work_date' => '2026-10-26'], ['work_date' => '2026-10-27'])->create();
+    TimesheetEntry::factory()->for($user)->forProject('#8016', 'SD')->create(['work_date' => '2026-10-19']);
+    TimesheetEntry::factory()->for($user)->create(['work_date' => '2026-10-28', 'category' => TimeCategory::Vacation]);
+
+    Livewire::actingAs($user)->test(Timesheet::class)
+        ->call('changeWorkCategory', 'project|#8016|SD', 'DPP')
+        ->assertHasNoErrors()
+        ->call('changeWorkCategory', 'vacation||', 'sick')
+        ->assertHasNoErrors();
+
+    expect(TimesheetEntry::where('job_number', '#8016')->orderBy('work_date')->pluck('phase_code')->all())->toBe(['SD', 'DPP', 'DPP'])
+        ->and(TimesheetEntry::whereDate('work_date', '2026-10-28')->sole()->category)->toBe(TimeCategory::Sick);
+});
+
+it('will not merge a row into one already on the week, or turn time off into work', function () {
+    $user = User::factory()->staff()->create();
+    TimesheetEntry::factory()->for($user)->forProject('#8016', 'SD')->create(['work_date' => '2026-10-26']);
+    TimesheetEntry::factory()->for($user)->forProject('#8016', 'DPP')->create(['work_date' => '2026-10-26']);
+    TimesheetEntry::factory()->for($user)->create(['work_date' => '2026-10-28', 'category' => TimeCategory::Vacation]);
+
+    $component = Livewire::actingAs($user)->test(Timesheet::class)
+        ->call('changeWorkCategory', 'project|#8016|SD', 'DPP')
+        ->assertHasErrors('timesheet');
+
+    expect(TimesheetEntry::where('phase_code', 'SD')->count())->toBe(1);
+
+    $component->call('changeWorkCategory', 'vacation||', 'project')->assertStatus(422);
 });
 
 it('refuses hours that are not quarter hours, or a day over 24 hours', function () {
@@ -137,7 +166,7 @@ it('shows a week with its rows and totals', function () {
         ->and($component->get('totals')['total'])->toBe(7.5)
         ->and($component->get('totals')['byDay'])->toBe(['2026-10-26' => 7.5]);
 
-    $component->assertSee('Seaton')->assertSee('#8016 · CA');
+    $component->assertSee('Seaton')->assertSeeHtml('<option value="CA" selected>Construction Administration</option>');
 });
 
 it('adds an empty row and copies last week\'s rows', function () {
